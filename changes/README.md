@@ -4,7 +4,8 @@
 
 ## 一、原文件改动(最小改动,共 8 文件)
 
-补丁全文见 `2026-12-30-character-studio-comfyui.patch`(`git diff` 生成),
+补丁全文见 `2026-12-30-character-studio-comfyui.patch`(`git diff` 生成;
+2026-12-31 重生成,全量累计版),
 未跟踪新文件清单见 `untracked.txt`。
 
 ### 1. `src/services/aiGenerator.ts`
@@ -27,6 +28,8 @@
 - `COMFYUI_WORKFLOW_TEMPLATES`:旧两个 local 条目 → 单 `qwen21_local`
   (label「本地 forweb 桥接契约」;defaults:prompt=4 / portrait=15 / costume=17 / pose=18)
 - 删除 `buildQwen21LocalWorkflow`(84 行,由内嵌模板取代)
+- `defaultComfyBaseUrl`(2026-12-31):`/posestudio` 桥接部署下返回
+  `window.location.origin`(局域网访问时 127.0.0.1 是访问设备自己,不是 ComfyUI)
 - 注意:该文件模板区为 CRLF 行尾,锚点替换时注意 `` `r`n ``
 
 ### 3. `src/routes/character-studio.tsx`(±3)
@@ -34,9 +37,11 @@
 - L337 `handleGenerate` 的 API Key 检查:`!hasApiKey` → `!hasApiKey && provider !== 'comfyui'`
 - L822 选项标签:comfyui 不再显示「未配 Key」
 
-### 4. `src/main.tsx`(+1)
+### 4. `src/main.tsx`(+2)
 - `createRouter` 增加 `basepath: pathname 以 /posestudio 开头 ? '/posestudio' : '/'`
   (子路径部署时路由剥离前缀;根路径开发不受影响)
+- 首行 `import './lib/random-uuid'`(2026-12-31,局域网 http 的 crypto.randomUUID
+  polyfill;注意该文件带 BOM)
 
 ### 5. `src/types/gallery.ts`(+1 −0)
 - L132 `workflowPreset` 联合类型 `+ 'qwen21_local_3img' | 'qwen21_local_2img'`
@@ -45,7 +50,7 @@
 - vite 构建时由路由插件自动加入 `/editor` 路由(上游也入库此文件,属再生不是手改)
 
 ### 7. `src/store/studioConfig.ts`
-- `COMFY_CONFIG_VERSION`:3 → **4**
+- `COMFY_CONFIG_VERSION`:3 → **5**(4 = 预设迁移;5 = 桥接 baseUrl 同源迁移,2026-12-31)
 - `migrateComfy`:旧 `qwen21_local_3img` / `qwen21_local_2img` → `qwen21_local`
   (同步 workflowJson 与节点 ID,localStorage 旧预设自动迁移)
 - 默认 `comfyuiParams` 跟随 `DEFAULT_COMFY_PRESET`(现 = `qwen21_local`)
@@ -61,6 +66,7 @@
 |---|---|
 | `src/services/characterSheetComfy.ts` | 角色卡 → ComfyUI 出图:复用 `generateWithComfyUi` 链路;0 参考图走 text-only 变体(`buildTextOnlyWorkflow`:编码器退化为 CLIPTextEncode + 可达性剪枝;多路输出编码器保留原输出槽 0=positive/1=negative;采样器认 `KSampler` / `SamplerCustomAdvanced`(后者的 pos/neg 经 guider 回溯、回写指向 guider);**Qwen 2.1 工作流**识别 `TextEncodeQwenImage21` latent 输出,改 `resolution=0` + 删 `vae` 输入 + `EmptyImage` 占位接 `images.image_1`,64 通道 latent 保留;2509 工作流改接 `EmptySD3LatentImage`);剪枝后**显式保留 SaveImage/PreviewImage 输出链**(输出节点无人引用,沿输入方向遍历会漏掉,否则 ComfyUI 报 `prompt_no_outputs`);0 参考图 promptNodeId 失效时在工作流内找带提示词字段的节点兜底;1~3 张参考图填 人像/服装/姿势 三槽(不足用末位补齐,>3 忽略);0 参考图分辨率 `3:2→1536×1024 / 16:9→1664×928 / 4:3→1440×1088`;**2026-12-31 闸门重构**:仅 `qwen21_local` 预设走桥接——路由 `/posestudio/template/charsheet` 优先(读盘)、路由缺失落预设内嵌 forweb → `patchSheetTemplate`(0 参考:清 TE `images.*` + 删 LoadImage + 输出反向可达性剪枝;1~3 张:映射人像/服装/姿势三槽、末位补齐;画幅写回 latent w/h)→ 注入 `generateWithComfyUi`;官方命名预设与 custom 保持原逻辑(`workflowJson` 原样,0 参考走 `buildTextOnlyWorkflow` 变体) |
 | `src/routes/editor.tsx` | `/posestudio/editor` 入口路由,replace 导航到首页 |
+| `src/lib/random-uuid.ts` | `crypto.randomUUID` polyfill(secure-context only 兜底,入口统一覆盖;2026-12-31,局域网 http 访问) |
 | `vite.studio.config.ts` | 构建配置:`base: '/posestudio/editor-files/'`(不改 vite.config.ts) |
 
 ### 仓库外(桥接插件 `custom_nodes/ai-pose-gallery-studio/`)

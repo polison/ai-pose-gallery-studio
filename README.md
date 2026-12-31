@@ -33,7 +33,8 @@ ComfyUI 桥接插件 + 前端补丁留底:把 `ai-pose-gallery-zh`(Pose & Charac
 |---|---|
 | `changes/files/` | 3 个新文件全文:characterSheetComfy.ts / editor.tsx / vite.studio.config.ts |
 | `changes/files-modified/` | 8 个被改原文件的改动后全文(patch 打不干净时的兜底) |
-| `changes/*.patch` | 被改原文件的 git diff;重生成:`git -C ai-pose-gallery-zh diff > changes/2026-12-30-character-studio-comfyui.patch` |
+| `changes/*.patch` | 被改原文件的 git diff;重生成:`git -C ai-pose-gallery-zh diff --output <changes>/2026-12-30-character-studio-comfyui.patch`
+(git 直写无 BOM;2026-12-31 已重生成) |
 | `changes/apply.ps1` | 一键:拷新文件 → git apply(失败落全量覆盖)→ `-Build` / `-CopyDist` |
 
 前端构建:`pnpm exec vite build -c vite.studio.config.ts`(base=`/posestudio/editor-files/`,
@@ -72,7 +73,7 @@ changes/
   APPLY.md             打补丁说明书(快速路 + 验证清单)
   apply.ps1            一键应用 / 拖新文件 / 拉 dist
   2026-12-30-character-studio-comfyui.patch   被改原文件 git diff
-  files/               3 个新前端文件全文
+  files/               4 个新前端文件全文
   files-modified/      8 个被改原文件改动后全文(兜底)
   untracked.txt        未跟踪文件清单
 ```
@@ -114,5 +115,11 @@ powershell -ExecutionPolicy Bypass -File apply.ps1 -Repo <仓库路径> -Build
   `images.image_N` 链接 → 摘 LoadImage/缩放链(断链→失连中转并入 doomed→迭代)
   → 删孤立节点,缺槽节点号返回 `'none'`(`generateWithComfyUi` 按 nodeId 跳过);
   recipe 侧同规则给 null;脚本侧 `gen-charcards.mjs` 同源移植;1 参考 E2E 验证通过。
+- **2026-12-31 局域网 crypto.randomUUID**:http 非 secure-context 没有 `crypto.randomUUID`
+  → 合成台报错;新增 `src/lib/random-uuid.ts` polyfill(main.tsx 首行 import,
+  入口统一覆盖,5 个调用点不动)。
+- **2026-12-31 局域网 baseUrl**:桥接部署下 `defaultComfyBaseUrl` 返回 127.0.0.1,
+  局域网访问时指向访问设备自己 → `/posestudio` 路径下改返回 `window.location.origin`;
+  迁移规则收紧(回环地址一律洗同源),`COMFY_CONFIG_VERSION` 4 → 5。
 
 上游更新后重打补丁:按 `changes/README.md` 第四节锚点清单对照重改。

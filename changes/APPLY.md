@@ -33,12 +33,14 @@ powershell -ExecutionPolicy Bypass -File apply.ps1 -Repo <仓库路径> -Build  
 5. 插件本体(`__init__.py` + `studio_routes.py`)随本目录整体放在 `custom_nodes/` 下,
    **重启 ComfyUI** 注册 `/posestudio/editor` 路由
 
-## patch 增量(2026-12-31)
+## patch 重生成(2026-12-31)
 
-`2026-12-30-character-studio-comfyui.patch` 快照之后新增一处改动:
-`src/main.tsx` 首行加 `import './lib/random-uuid'`(修复局域网 http 访问时
-`crypto.randomUUID is not a function`)。打 patch 不会带上它——打完手工补这行,
-或直接用 `files-modified/src/main.tsx` 整覆盖。新文件 `random-uuid.ts` 走步骤 1 无条件拷入。
+原 `2026-12-30-character-studio-comfyui.patch` 是 12-30 快照,缺 12-31 的五处改动:
+main.tsx 的 random-uuid import、character-studio.tsx 选项标签、studio.tsx 服装校验、
+aiGenerator.ts 服装槽整链摘除、aiShared.ts 的 baseUrl 桥接分支 + turbo 采样 + forweb 内嵌模板。
+**2026-12-31 已重生成**(文件名沿用,全量累计版):`git apply` 一次打全,
+无需再手工补 main.tsx 那行。重生成用 `git diff --output`(git 直写无 BOM;
+PowerShell 的 `>` 重定向会写 UTF-16,别用)。
 
 ## 验证清单
 
