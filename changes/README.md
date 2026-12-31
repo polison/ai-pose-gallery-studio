@@ -43,7 +43,7 @@
 ### 仓库内(前端)
 | 文件 | 作用 |
 |---|---|
-| `src/services/characterSheetComfy.ts` | 角色卡 → ComfyUI 出图:复用 `generateWithComfyUi` 链路;0 参考图走 text-only 变体(`buildTextOnlyWorkflow`:编码器退化为 CLIPTextEncode + 可达性剪枝;多路输出编码器保留原输出槽 0=positive/1=negative;采样器认 `KSampler` / `SamplerCustomAdvanced`(后者的 pos/neg 经 guider 回溯、回写指向 guider);**Qwen 2.1 工作流**识别 `TextEncodeQwenImage21` latent 输出,改 `resolution=0` + 删 `vae` 输入 + `EmptyImage` 占位接 `images.image_1`,64 通道 latent 保留;2509 工作流改接 `EmptySD3LatentImage`);剪枝后**显式保留 SaveImage/PreviewImage 输出链**(输出节点无人引用,沿输入方向遍历会漏掉,否则 ComfyUI 报 `prompt_no_outputs`);0 参考图 promptNodeId 失效时在工作流内找带提示词字段的节点兜底;1~3 张参考图填 人像/服装/姿势 三槽(不足用末位补齐,>3 忽略);0 参考图分辨率 `3:2→1536×1024 / 16:9→1664×928 / 4:3→1440×1088` |
+| `src/services/characterSheetComfy.ts` | 角色卡 → ComfyUI 出图:复用 `generateWithComfyUi` 链路;0 参考图走 text-only 变体(`buildTextOnlyWorkflow`:编码器退化为 CLIPTextEncode + 可达性剪枝;多路输出编码器保留原输出槽 0=positive/1=negative;采样器认 `KSampler` / `SamplerCustomAdvanced`(后者的 pos/neg 经 guider 回溯、回写指向 guider);**Qwen 2.1 工作流**识别 `TextEncodeQwenImage21` latent 输出,改 `resolution=0` + 删 `vae` 输入 + `EmptyImage` 占位接 `images.image_1`,64 通道 latent 保留;2509 工作流改接 `EmptySD3LatentImage`);剪枝后**显式保留 SaveImage/PreviewImage 输出链**(输出节点无人引用,沿输入方向遍历会漏掉,否则 ComfyUI 报 `prompt_no_outputs`);0 参考图 promptNodeId 失效时在工作流内找带提示词字段的节点兜底;1~3 张参考图填 人像/服装/姿势 三槽(不足用末位补齐,>3 忽略);0 参考图分辨率 `3:2→1536×1024 / 16:9→1664×928 / 4:3→1440×1088`;**2026-12-31 桥接模板优先**:先 fetch `/posestudio/template/charsheet`(forweb 契约)→ `patchSheetTemplate`(0 参考:清 TE `images.*` + 删 LoadImage,不再用黑 EmptyImage 占位;1~3 张:映射人像/服装/姿势三槽、末位补齐;画幅写回 latent w/h)→ 注入 `generateWithComfyUi`;自定义 workflowJson / 仓库预设与旧 `buildTextOnlyWorkflow` 降为兜底 |
 | `src/routes/editor.tsx` | `/posestudio/editor` 入口路由,replace 导航到首页 |
 | `vite.studio.config.ts` | 构建配置:`base: '/posestudio/editor-files/'`(不改 vite.config.ts) |
 
@@ -51,7 +51,8 @@
 | 文件 | 作用 |
 |---|---|
 | `__init__.py` | 注册路由入口 |
-| `studio_routes.py` | `/posestudio/editor` + 深链兜底 + `editor-files` 静态 + `/data` `/thumbs` `/img` 服务化 |
+| `studio_routes.py` | `/posestudio/editor` + 深链兜底 + `editor-files` 静态 + `/data` `/thumbs` `/img` 服务化 + **`/posestudio/template/charsheet` 桥接模板**(每请求读盘吐 `workflows/forweb.json`,no-cache,改即生效) |
+| `workflows/forweb.json` | 桥接模板源(forweb 契约 16 节点 API 格式,Qwen-Image 2.1 Turbo 8 步;保存 prefix `pose_studio/character_sheet`) |
 | `changes/` | 本留底 |
 
 ## 三、构建与更新流程

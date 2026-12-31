@@ -19,6 +19,9 @@ const TEXT_ONLY_SIZES: Record<'3:2' | '16:9' | '4:3', [number, number]> = {
 /** Qwen 系「图 + 文」混合编码器（image 输入可选）；纯文生图时退化为普通 CLIPTextEncode */
 const EDIT_ENCODERS = new Set(['TextEncodeQwenImageEditPlus', 'TextEncodeQwenImageEdit'])
 
+/** 桥接模板路由：ai-pose-gallery-studio 的 /posestudio/template/charsheet */
+const TEMPLATE_ROUTE = '/posestudio/template/charsheet'
+
 function linkTargets(inputs: unknown): string[] {
   if (!inputs || typeof inputs !== 'object') return []
   const out: string[] = []
@@ -149,14 +152,114 @@ function buildTextOnlyWorkflow(
   return wf
 }
 
+/** 桥接模板路由：读盘每请求一次（no-cache），改 json 即生效，免重构建前端 */
+async function fetchComfySheetTemplate(
+  baseUrl: string,
+  apiKey: string,
+): Promise<Record<string, any> | null> {
+  const headers = new Headers()
+  if (apiKey.trim()) headers.set('Authorization', `Bearer ${apiKey.trim()}`)
+  const res = await fetch(`${baseUrl}${TEMPLATE_ROUTE}`, { headers })
+  if (!res.ok) return null
+  const json = await res.json()
+  if (!json || typeof json !== 'object' || Array.isArray(json) || !Object.keys(json).length) return null
+  return json as Record<string, any>
+}
+
+function findEncoderNodeId(wf: Record<string, any>): string | null {
+  for (const id of Object.keys(wf)) {
+    const ct = wf[id]?.class_type
+    if (ct === 'TextEncodeQwenImage21' || EDIT_ENCODERS.has(ct)) return id
+  }
+  return null
+}
+
+function findLatentNodeId(wf: Record<string, any>): string | null {
+  for (const id of Object.keys(wf)) {
+    const ct = wf[id]?.class_type
+    if (ct === 'EmptyLatentImage' || ct === 'EmptySD3LatentImage') return id
+  }
+  return null
+}
+
+function findImageSlotIds(wf: Record<string, any>): string[] {
+  return Object.keys(wf)
+    .filter((id) => wf[id]?.class_type === 'LoadImage')
+    .sort((a, b) => Number(a) - Number(b))
+}
+
+interface PatchedSheetTemplate {
+  workflow: Record<string, any>
+  promptNodeId: string
+  portraitNodeId: string
+  costumeNodeId: string
+  poseNodeId: string
+}
+
+/**
+ * forweb 模板契约补丁：
+ * - prompt / seed 不在此处理：generateWithComfyUi 按 promptNodeId 与 randomizeSeed 注入；
+ * - 画幅：写回 latent 节点 width/height；
+ * - 0 参考图：清掉 TE 的 images.* 输入并删 LoadImage 节点（纯文路，零 vision tokens；
+ *   不再用黑 EmptyImage 占位——那会把黑图送进 vision 序列污染 conditioning）；
+ * - 1~3 参考图：保留 LoadImage 槽位，返回 人像/服装/姿势 三个节点号供上传映射，
+ *   槽位不足 3 个时以末位槽补齐。
+ */
+function patchSheetTemplate(
+  workflow: Record<string, any>,
+  refCount: number,
+  width: number,
+  height: number,
+): PatchedSheetTemplate {
+  const wf = JSON.parse(JSON.stringify(workflow)) as Record<string, any>
+  const enc = findEncoderNodeId(wf)
+  if (!enc || !wf[enc]?.inputs) {
+    throw new Error('[ComfyUI] 模板工作流里没有文本编码器节点（TextEncodeQwenImage21 / Edit 系）')
+  }
+  const latent = findLatentNodeId(wf)
+  if (latent && wf[latent]?.inputs) {
+    wf[latent].inputs.width = width
+    wf[latent].inputs.height = height
+  }
+  const slots = findImageSlotIds(wf)
+  if (!refCount) {
+    for (const key of Object.keys(wf[enc].inputs)) {
+      if (key.startsWith('images.')) delete wf[enc].inputs[key]
+    }
+    for (const id of slots) delete wf[id]
+    return {
+      workflow: wf,
+      promptNodeId: enc,
+      portraitNodeId: 'none',
+      costumeNodeId: 'none',
+      poseNodeId: 'none',
+    }
+  }
+  if (!slots.length) {
+    throw new Error('[ComfyUI] 模板工作流里没有 LoadImage 参考槽，无法映射上传的参考图')
+  }
+  const pickSlot = (i: number) => slots[i] ?? slots[slots.length - 1]
+  return {
+    workflow: wf,
+    promptNodeId: enc,
+    portraitNodeId: pickSlot(0),
+    costumeNodeId: pickSlot(1),
+    poseNodeId: pickSlot(2),
+  }
+}
+
 /**
  * 角色卡创作台 → ComfyUI 本地出图。
  *
- * 复用合成台的 generateWithComfyUi 链路:上传参考图 → 注入提示词 → 随机种子 → /prompt 提交 → WebSocket 跟踪。
- * 0 张参考图:纯文生图——工作流转 text-only 变体（见 buildTextOnlyWorkflow），画幅跟随所选比例。
- * 1~3 张参考图:槽位映射为 人像/服装/姿势;不足 3 张时用末位补齐
- * (Qwen Image Edit 2509 三图工作流只有三个人像/服装/姿势参考槽)。超过 3 张的参考图忽略。
- * 输出画幅跟随第 3 张参考图(工作流的 ImageScaleToTotalPixels 按姿势参考决定输出尺寸)。
+ * 图来源三级优先：
+ * 1. 桥接模板 /posestudio/template/charsheet（forweb 契约，edit 模式全开）→ 打补丁注入；
+ * 2. 设置里用户粘贴的自定义工作流（cp.workflowJson）；
+ * 3. 仓库预设 COMFYUI_WORKFLOW_TEMPLATES[DEFAULT_COMFY_PRESET]。
+ *
+ * 参考图规则（复用合成台 generateWithComfyUi 链路：上传 → 注入节点 → 随机种子 → /prompt → WebSocket 跟踪）：
+ * - 0 张：模板路清 TE images.* + 删 LoadImage（纯文路）；兜底路走 buildTextOnlyWorkflow 变体；
+ * - 1~3 张：映射为 人像/服装/姿势 槽位，不足 3 张以末位补齐；超过 3 张忽略。
+ * 画幅跟随所选比例（写回 latent 节点）。
  */
 export async function generateCharacterSheetComfy(
   params: GenerateCharacterSheetParams,
@@ -168,18 +271,54 @@ export async function generateCharacterSheetComfy(
 
   const cp = config.comfyuiParams
   const tpl = COMFYUI_WORKFLOW_TEMPLATES[DEFAULT_COMFY_PRESET]
+  const refs = referenceUrls.map((u) => u.trim()).filter(Boolean)
+  const [width, height] = TEXT_ONLY_SIZES[aspectRatio] ?? TEXT_ONLY_SIZES['3:2']
+
+  // 1. 桥接模板（forweb 契约）；设置里粘了自定义工作流时以自定义优先
+  if (!cp.workflowJson.trim()) {
+    const template = await fetchComfySheetTemplate(baseUrl, apiKey).catch(() => null)
+    if (template) {
+      const patched = patchSheetTemplate(template, refs.length, width, height)
+      const last = refs[refs.length - 1]
+      const recipe: RecipeState = refs.length
+        ? {
+            portrait: uploadedReferences('character_sheet', refs[0], 0, 0, 0).portrait,
+            costume: uploadedReferences('character_sheet', refs[1] ?? last, 0, 0, 0).costume,
+            pose: uploadedReferences('character_sheet', refs[2] ?? last, 0, 0, 0).pose,
+          }
+        : { portrait: null, costume: null, pose: null }
+      const res = await generateWithComfyUi({
+        recipe,
+        prompt,
+        config: {
+          ...config,
+          comfyuiParams: {
+            ...cp,
+            workflowJson: JSON.stringify(patched.workflow),
+            promptNodeId: patched.promptNodeId,
+            portraitNodeId: patched.portraitNodeId,
+            costumeNodeId: patched.costumeNodeId,
+            poseNodeId: patched.poseNodeId,
+            stitchedNodeId: 'none',
+          },
+        },
+        baseUrl,
+        apiKey,
+      })
+      return { imageUrl: res.imageUrl, modelUsed: res.modelUsed, providerUsed: 'comfyui' }
+    }
+  }
+
+  // 2/3. 自定义工作流或仓库预设（兜底路：0 参考图走 buildTextOnlyWorkflow 变体）
   const workflowJson = cp.workflowJson.trim() || JSON.stringify(tpl.workflow)
   const pick = (id: string, fallback: string) => (id && id !== 'none' ? id : fallback)
   const promptNodeId = pick(cp.promptNodeId, tpl.defaults.promptNodeId)
-
-  const refs = referenceUrls.map((u) => u.trim()).filter(Boolean)
 
   let finalWorkflowJson = workflowJson
   let finalPromptNodeId = promptNodeId
   let recipe: RecipeState
 
   if (!refs.length) {
-    const [width, height] = TEXT_ONLY_SIZES[aspectRatio] ?? TEXT_ONLY_SIZES['3:2']
     const textOnly = buildTextOnlyWorkflow(JSON.parse(workflowJson) as Record<string, any>, width, height)
     finalWorkflowJson = JSON.stringify(textOnly)
     // text-only 改写后节点可能被剪掉/换号:promptNodeId 指不到带 prompt 字段的节点时,

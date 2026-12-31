@@ -30,11 +30,28 @@ ComfyUI 桥接插件 + 前端补丁留底:把 `ai-pose-gallery-zh`(Pose & Charac
   0 参考图走 text-only 变体(可达性剪枝 + 显式保留 SaveImage/PreviewImage 输出链),
   1~3 张参考图填 人像/服装/姿势 三槽。
 
+## 桥接模板(forweb 契约)
+
+角色卡出图的工作流真源是 `workflows/forweb.json`(用户 `AI/工作流/forweb.json`
+的 API 格式导出,16 节点,Qwen-Image 2.1 Turbo 8 步),由路由供给:
+
+- `GET /posestudio/template/charsheet`:studio_routes.py 每请求读盘(no-cache),
+  **改 json 即生效,免重构建前端**;
+- 前端 `characterSheetComfy.ts` 每请求 fetch 后 `patchSheetTemplate` 打补丁:
+  0 参考图 → 清 TE `images.*` + 删 LoadImage(纯文路,不再用黑 EmptyImage 占位
+  污染 vision 序列,即旧版乱码根因);1~3 张 → 映射人像/服装/姿势三槽(末位补齐);
+  画幅 → 写回 `EmptyLatentImage`;prompt/seed → `generateWithComfyUi` 注入;
+- 保存节点 prefix `pose_studio/character_sheet` → 图落 `ComfyUI/output/pose_studio/`;
+- 优先级:桥接模板 > 设置里粘贴的自定义 workflowJson > 仓库预设。
+
+E2E(2026-12-31):0 参考 / 3 参考两路通过(`character_sheet_00001/00002.png`)。
+
 ## 目录
 
 ```
 __init__.py          注册路由入口
 studio_routes.py     /posestudio/editor + 深链兜底 + 静态与图库服务化
+workflows/forweb.json  桥接模板(forweb 契约,路由源,改即生效免重构建)
 changes/
   README.md          改动留底总纲(锚点清单、模型说明、修复记录)
   APPLY.md           打补丁说明书(快速路径 + 验证清单)
@@ -62,5 +79,9 @@ powershell -ExecutionPolicy Bypass -File apply.ps1 -Build
 - **2026-12-31 turbo 采样管线**:本机模板原用 `KSampler(steps=8, simple)`,线性 sigma 表
   与 Turbo 专用 8-step 表不匹配 → 黑/黄绿渗色;换 `SamplerCustomAdvanced` + `ManualSigmas`
   修复。浏览器刷新后需在设置里**重选** `qwen21_local_3img` 预设(localStorage 旧配置)。
+
+- **2026-12-31 乱码 → 桥接模板**:旧 text-only 路 TE `resolution=0` + 删 vae + 黑 EmptyImage
+  占位 `images.image_1`,黑图进 vision 序列污染 conditioning → 乱码;改用
+  `workflows/forweb.json` 桥接(路由读盘供给),0 参考 / 3 参考 E2E 验证通过。
 
 上游更新后重打补丁:按 `changes/README.md` 第四节锚点清单对照重放。
