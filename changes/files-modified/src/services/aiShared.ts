@@ -491,7 +491,13 @@ export function isLocalDevHost(): boolean {
 /** ComfyUI Desktop 默认端口 8000；便携版 / 源码版默认 8188 */
 // 注意：PROVIDER_META 在模块初始化时就会调用本函数，这里不能引用后面定义的 const
 export function defaultComfyBaseUrl(): string {
-  return isLocalDevHost() ? '/comfy' : 'http://127.0.0.1:8000'
+  if (isLocalDevHost()) return '/comfy'
+  // 桥接部署:页面由 ComfyUI 自身 serve(/posestudio 下),同源即 ComfyUI,
+  // 不能再指 127.0.0.1——局域网访问时那是访问设备自己
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/posestudio')) {
+    return window.location.origin
+  }
+  return 'http://127.0.0.1:8000'
 }
 
 

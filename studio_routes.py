@@ -43,7 +43,9 @@ def register_studio_routes() -> None:
     from aiohttp import web
 
     async def editor(request):
-        return web.FileResponse(INDEX)
+        # SPA 入口必须每次回源校验:index.html 引用的资源是内容 hash,
+        # 旧 html 缓存 + 新资源(或反之)会让局域网端整页拿到过期 chunk
+        return web.FileResponse(INDEX, headers={"Cache-Control": "no-cache"})
 
     async def sheet_template(request):
         if not SHEET_TEMPLATE.is_file():

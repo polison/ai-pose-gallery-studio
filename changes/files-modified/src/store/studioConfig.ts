@@ -1,7 +1,9 @@
 import type { ApiConfig, ImageProviderId } from '@/types/gallery'
-import { PROVIDER_META, DEFAULT_COMFY_PRESET, COMFYUI_WORKFLOW_TEMPLATES, DEFAULT_PIXAI_PARAMS, PIXAI_MODEL, PIXAI_MODELS } from '@/services/aiShared'
+import { PROVIDER_META, DEFAULT_COMFY_PRESET, COMFYUI_WORKFLOW_TEMPLATES, DEFAULT_PIXAI_PARAMS, PIXAI_MODEL, PIXAI_MODELS, isLocalDevHost } from '@/services/aiShared'
 
-const COMFY_CONFIG_VERSION = 4
+const COMFY_CONFIG_VERSION = 5
+// v4 → v5:桥接部署(/posestudio)下,非 localhost 主机的旧默认 http://127.0.0.1:8000
+// 指向访问设备自身;并入 LEGACY,迁移时重置为同源 origin(defaultComfyBaseUrl 桥接分支)
 
 export const shouldEnableProxyByDefault = (provider?: ImageProviderId) =>
   provider === 'qwen' || provider === 'doubao' || provider === 'pixai'
@@ -84,7 +86,7 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
 }
 
 // v1 → v2：旧版默认的 Qwen 2.1 预设引用了本机通常不存在的模型，自动切换为 Qwen Image Edit 2509
-const LEGACY_COMFY_BASE_URLS = ['http://127.0.0.1:8188', 'http://localhost:8188']
+const LEGACY_COMFY_BASE_URLS = ['http://127.0.0.1:8188', 'http://localhost:8188', 'http://127.0.0.1:8000']
 
 function migrateComfy(
   provider: ApiConfig['providers']['comfyui'],
@@ -109,7 +111,15 @@ function migrateComfy(
     })
   }
   const nextProvider = { ...provider }
-  if (!nextProvider.baseUrl.trim() || LEGACY_COMFY_BASE_URLS.includes(nextProvider.baseUrl.trim())) {
+  const storedBase = nextProvider.baseUrl.trim()
+  // 桥接局域网主机:页面由 ComfyUI 自身 serve 且从非 localhost 打开 → 任何回环地址
+  // (端口不论)都指向访问设备自己,一律重置为同源。本机(localhost)与公网部署不受影响。
+  const isBridgedLan =
+    typeof window !== 'undefined' &&
+    !isLocalDevHost() &&
+    window.location.pathname.startsWith('/posestudio')
+  const isLoopback = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\/?$/i.test(storedBase)
+  if (!storedBase || LEGACY_COMFY_BASE_URLS.includes(storedBase) || (isBridgedLan && isLoopback)) {
     nextProvider.baseUrl = PROVIDER_META.comfyui.defaultBaseUrl
   }
   if (!PROVIDER_META.comfyui.models.some((m) => m.value === nextProvider.model)) {
