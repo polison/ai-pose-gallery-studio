@@ -180,3 +180,14 @@ powershell -ExecutionPolicy Bypass -File apply.ps1 -Repo <仓库路径> -Build
   **拍板走 `parameterOverrides`**——设置→高级参数面板里 `EmptyLatentImage` 的
   width/height 是 schema INT 控件,改值即被提交前的 `applyWorkflowOverrides` 写回;
   注意 override 按 `workflowIdentity` 绑定,工作流内容变更后需重设
+
+## 十、参考图不足 3 张的空槽剪枝(2026-12-31)
+
+- 现象:传 1 张参考图,末位补齐规则把同一张图填进 3 个 LoadImage(人像/服装/姿势)
+- 修复(`characterSheetComfy.ts` `patchSheetTemplate`):1~3 张改 1:1 映射;槽位不足时
+  断 TE 的 `images.image_N` 链接 → 失连的 LoadImage/缩放中转并入 doomed 迭代摘除 →
+  删孤立节点;缺槽节点号返回 `'none'`,`generateWithComfyUi` 按 nodeId 跳过该槽;
+  recipe 侧 costume/pose 同规则给 null
+- 依据:`TextEncodeQwenImage21.images` 为 Autogrow(min=0),`images.*` 链接可安全摘除
+- 同步:脚本侧 `drama-chain/scripts/gen-charcards.mjs` `patchSheetTemplate0` 同规则
+  (新增 `--dump 目录` 落盘打补丁后的工作流便于核对);1 参考 E2E 验证通过

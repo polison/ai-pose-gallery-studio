@@ -49,7 +49,7 @@ ComfyUI 桥接插件 + 前端补丁留底:把 `ai-pose-gallery-zh`(Pose & Charac
 
 - 迁移:`configVersion` 3→4,旧 `qwen21_local_3img/2img` → `qwen21_local`。
 - `patchSheetTemplate`:0 参考 → 清 TE `images.*` + 删 LoadImage + 输出反向可达性剪枝(纯文路);
-  1~3 参考 → 映射人像/服装/姿势三槽(末位补齐);画幅 → 写回 `EmptyLatentImage`
+  1~3 参考 → 人像/服装/姿势三槽 1:1 映射,槽位不足剪空槽(缺槽 'none');画幅 → 写回 `EmptyLatentImage`
   (3:2→1536×1024 / 16:9→1664×928 / 4:3→1440×1088)。
 
 ## 三、所用模型与 ComfyUI 版本
@@ -108,5 +108,11 @@ powershell -ExecutionPolicy Bypass -File apply.ps1 -Repo <仓库路径> -Build
 - **2026-12-31 合成台分辨率**:合成台 comfy 路径无画幅字段,尺寸由 latent 写死;
   走设置→高级参数的 `parameterOverrides`(EmptyLatentImage width/height)覆盖,
   提交前经 `applyWorkflowOverrides` 写回;override 按工作流指纹绑定,变更后需重设。
+
+- **2026-12-31 参考图 <3 张空槽剪枝**:传 1 张参考图时末位补齐把同一张图喂满
+  3 个 LoadImage → `patchSheetTemplate` 改 1:1 映射:槽位不足时断 TE 的
+  `images.image_N` 链接 → 摘 LoadImage/缩放链(断链→失连中转并入 doomed→迭代)
+  → 删孤立节点,缺槽节点号返回 `'none'`(`generateWithComfyUi` 按 nodeId 跳过);
+  recipe 侧同规则给 null;脚本侧 `gen-charcards.mjs` 同源移植;1 参考 E2E 验证通过。
 
 上游更新后重打补丁:按 `changes/README.md` 第四节锚点清单对照重改。

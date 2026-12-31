@@ -202,8 +202,8 @@ interface PatchedSheetTemplate {
  * - 画幅：写回 latent 节点 width/height；
  * - 0 参考图：清掉 TE 的 images.* 输入并删 LoadImage 节点（纯文路，零 vision tokens；
  *   不再用黑 EmptyImage 占位——那会把黑图送进 vision 序列污染 conditioning）；
- * - 1~3 参考图：保留 LoadImage 槽位，返回 人像/服装/姿势 三个节点号供上传映射，
- *   槽位不足 3 个时以末位槽补齐。
+ * - 1~3 参考图：槽位 1:1 映射，返回 人像/服装/姿势 三个节点号供上传映射；
+ *   槽位不足 3 个时剪掉空槽（断 TE 链、摘 LoadImage/缩放链），缺槽返回 'none'。
  */
 function patchSheetTemplate(
   workflow: Record<string, any>,
@@ -250,13 +250,45 @@ function patchSheetTemplate(
   if (!slots.length) {
     throw new Error('[ComfyUI] 模板工作流里没有 LoadImage 参考槽，无法映射上传的参考图')
   }
-  const pickSlot = (i: number) => slots[i] ?? slots[slots.length - 1]
+  // 1~3 参考图:槽位 1:1 映射;槽位不足时剪掉空槽而非末位补齐——
+  // 断 TE 的 images.image_N 链接 → 摘除 LoadImage/缩放链(定点迭代)→ 删孤立节点;
+  // 缺槽返回 'none',generateWithComfyUi 按 nodeId='none' 跳过该槽(不再同图喂满三节点)。
+  const active = slots.slice(0, Math.min(slots.length, refCount))
+  if (active.length < slots.length) {
+    const doomed = new Set<string>(slots.slice(active.length))
+    const touched = new Set<string>()
+    const dropLinks = () => {
+      for (const [id, node] of Object.entries<any>(wf)) {
+        for (const [key, link] of Object.entries(node?.inputs ?? {})) {
+          if (Array.isArray(link) && doomed.has(String(link[0]))) {
+            delete node.inputs[key]
+            touched.add(id)
+          }
+        }
+      }
+    }
+    dropLinks()
+    let changed = true
+    while (changed) {
+      changed = false
+      for (const id of [...touched]) {
+        if (doomed.has(id)) continue
+        const hasLinks = Object.values(wf[id]?.inputs ?? {}).some((link) => Array.isArray(link))
+        if (!hasLinks) {
+          doomed.add(id)
+          dropLinks()
+          changed = true
+        }
+      }
+    }
+    for (const id of doomed) delete wf[id]
+  }
   return {
     workflow: wf,
     promptNodeId: enc,
-    portraitNodeId: pickSlot(0),
-    costumeNodeId: pickSlot(1),
-    poseNodeId: pickSlot(2),
+    portraitNodeId: active[0] ?? 'none',
+    costumeNodeId: active[1] ?? 'none',
+    poseNodeId: active[2] ?? 'none',
   }
 }
 
@@ -270,7 +302,7 @@ function patchSheetTemplate(
  *
  * 参考图规则（复用合成台 generateWithComfyUi 链路：上传 → 注入节点 → 随机种子 → /prompt → WebSocket 跟踪）：
  * - 0 张：模板路清 TE images.* + 删 LoadImage（纯文路）；兜底路走 buildTextOnlyWorkflow 变体；
- * - 1~3 张：映射为 人像/服装/姿势 槽位，不足 3 张以末位补齐；超过 3 张忽略。
+ * - 1~3 张：映射为 人像/服装/姿势 槽位 1:1，不足时空槽剪枝（缺槽 nodeId='none'）；超过 3 张忽略。
  * 画幅跟随所选比例（写回 latent 节点）。
  */
 export async function generateCharacterSheetComfy(
@@ -293,14 +325,12 @@ export async function generateCharacterSheetComfy(
   if (cp.workflowPreset === 'qwen21_local') {
     const template = (await fetchComfySheetTemplate(baseUrl, apiKey).catch(() => null)) ?? tpl.workflow
     const patched = patchSheetTemplate(template, refs.length, width, height)
-    const last = refs[refs.length - 1]
-    const recipe: RecipeState = refs.length
-      ? {
-          portrait: uploadedReferences('character_sheet', refs[0], 0, 0, 0).portrait,
-          costume: uploadedReferences('character_sheet', refs[1] ?? last, 0, 0, 0).costume,
-          pose: uploadedReferences('character_sheet', refs[2] ?? last, 0, 0, 0).pose,
-        }
-      : { portrait: null, costume: null, pose: null }
+    // 缺槽已在 patchSheetTemplate 剪掉(缺槽 nodeId='none'),recipe 同规则给 null
+    const recipe: RecipeState = {
+      portrait: refs[0] ? uploadedReferences('character_sheet', refs[0], 0, 0, 0).portrait : null,
+      costume: refs[1] ? uploadedReferences('character_sheet', refs[1], 0, 0, 0).costume : null,
+      pose: refs[2] ? uploadedReferences('character_sheet', refs[2], 0, 0, 0).pose : null,
+    }
     const res = await generateWithComfyUi({
       recipe,
       prompt,
