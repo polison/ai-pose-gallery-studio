@@ -2,7 +2,7 @@
 
 日期:2026-12-30 · 上游:github.com/anhao/ai-pose-gallery-zh @ main (a74be330)
 
-## 一、原文件改动(最小改动,共 5 文件)
+## 一、原文件改动(最小改动,共 7 文件)
 
 补丁全文见 `2026-12-30-character-studio-comfyui.patch`(`git diff` 生成),
 未跟踪新文件清单见 `untracked.txt`。
@@ -13,14 +13,14 @@
 - L1239 `generateCharacterSheetImage` 解构后插入 comfyui 分支:
   `if (provider === 'comfyui')` → 动态 `import('./characterSheetComfy')` 并返回
 
-### 2. `src/services/aiShared.ts`(+93 −1)
-- L467 `ComfyPresetId` 联合类型 `+ 'qwen21_local_3img' | 'qwen21_local_2img'`
-- L620 `buildQwen21Workflow` 之后新增 `buildQwen21LocalWorkflow(threeImages)`:
-  本机适配版 Qwen-Image 2.1 预设(unet=`qwen_image_2.1_turbo_int8_convrot`,
-  clip=`qwen3vl_8b_int8_convrot`,vae=`qwen_image_2.1_vae_bf16`,无 LoRA,
-  采样:CFGGuider(cfg=1) + KSamplerSelect(euler) + RandomNoise + ManualSigmas(turbo 8-step sigma 表) → SamplerCustomAdvanced)
-- L728 `COMFYUI_WORKFLOW_TEMPLATES` 追加 `qwen21_local_3img` / `qwen21_local_2img`
-  两个条目(label 带「本机 turbo 模型,无 LoRA」)
+### 2. `src/services/aiShared.ts`
+- L467 `ComfyPresetId` 联合类型:`'qwen21_local_3img' | 'qwen21_local_2img'` → **`'qwen21_local'`**
+- `DEFAULT_COMFY_PRESET`:`'qwen2509_3img'` → **`'qwen21_local'`**
+- 新增 `forwebSheetWorkflow` 内嵌模板(`workflows/forweb.json` 全文,16 节点;
+  仅桥接路由缺失时兜底,正常由路由每请求读盘供给)
+- `COMFYUI_WORKFLOW_TEMPLATES`:旧两个 local 条目 → 单 `qwen21_local`
+  (label「本地 forweb 桥接契约」;defaults:prompt=4 / portrait=15 / costume=17 / pose=18)
+- 删除 `buildQwen21LocalWorkflow`(84 行,由内嵌模板取代)
 - 注意:该文件模板区为 CRLF 行尾,锚点替换时注意 `` `r`n ``
 
 ### 3. `src/routes/character-studio.tsx`(±3)
@@ -38,12 +38,18 @@
 ### 6. `src/routeTree.gen.ts`(构建再生)
 - vite 构建时由路由插件自动加入 `/editor` 路由(上游也入库此文件,属再生不是手改)
 
+### 7. `src/store/studioConfig.ts`
+- `COMFY_CONFIG_VERSION`:3 → **4**
+- `migrateComfy`:旧 `qwen21_local_3img` / `qwen21_local_2img` → `qwen21_local`
+  (同步 workflowJson 与节点 ID,localStorage 旧预设自动迁移)
+- 默认 `comfyuiParams` 跟随 `DEFAULT_COMFY_PRESET`(现 = `qwen21_local`)
+
 ## 二、新增文件(全部不依赖上游)
 
 ### 仓库内(前端)
 | 文件 | 作用 |
 |---|---|
-| `src/services/characterSheetComfy.ts` | 角色卡 → ComfyUI 出图:复用 `generateWithComfyUi` 链路;0 参考图走 text-only 变体(`buildTextOnlyWorkflow`:编码器退化为 CLIPTextEncode + 可达性剪枝;多路输出编码器保留原输出槽 0=positive/1=negative;采样器认 `KSampler` / `SamplerCustomAdvanced`(后者的 pos/neg 经 guider 回溯、回写指向 guider);**Qwen 2.1 工作流**识别 `TextEncodeQwenImage21` latent 输出,改 `resolution=0` + 删 `vae` 输入 + `EmptyImage` 占位接 `images.image_1`,64 通道 latent 保留;2509 工作流改接 `EmptySD3LatentImage`);剪枝后**显式保留 SaveImage/PreviewImage 输出链**(输出节点无人引用,沿输入方向遍历会漏掉,否则 ComfyUI 报 `prompt_no_outputs`);0 参考图 promptNodeId 失效时在工作流内找带提示词字段的节点兜底;1~3 张参考图填 人像/服装/姿势 三槽(不足用末位补齐,>3 忽略);0 参考图分辨率 `3:2→1536×1024 / 16:9→1664×928 / 4:3→1440×1088`;**2026-12-31 桥接模板优先**:先 fetch `/posestudio/template/charsheet`(forweb 契约)→ `patchSheetTemplate`(0 参考:清 TE `images.*` + 删 LoadImage,不再用黑 EmptyImage 占位;1~3 张:映射人像/服装/姿势三槽、末位补齐;画幅写回 latent w/h)→ 注入 `generateWithComfyUi`;自定义 workflowJson / 仓库预设与旧 `buildTextOnlyWorkflow` 降为兜底 |
+| `src/services/characterSheetComfy.ts` | 角色卡 → ComfyUI 出图:复用 `generateWithComfyUi` 链路;0 参考图走 text-only 变体(`buildTextOnlyWorkflow`:编码器退化为 CLIPTextEncode + 可达性剪枝;多路输出编码器保留原输出槽 0=positive/1=negative;采样器认 `KSampler` / `SamplerCustomAdvanced`(后者的 pos/neg 经 guider 回溯、回写指向 guider);**Qwen 2.1 工作流**识别 `TextEncodeQwenImage21` latent 输出,改 `resolution=0` + 删 `vae` 输入 + `EmptyImage` 占位接 `images.image_1`,64 通道 latent 保留;2509 工作流改接 `EmptySD3LatentImage`);剪枝后**显式保留 SaveImage/PreviewImage 输出链**(输出节点无人引用,沿输入方向遍历会漏掉,否则 ComfyUI 报 `prompt_no_outputs`);0 参考图 promptNodeId 失效时在工作流内找带提示词字段的节点兜底;1~3 张参考图填 人像/服装/姿势 三槽(不足用末位补齐,>3 忽略);0 参考图分辨率 `3:2→1536×1024 / 16:9→1664×928 / 4:3→1440×1088`;**2026-12-31 闸门重构**:仅 `qwen21_local` 预设走桥接——路由 `/posestudio/template/charsheet` 优先(读盘)、路由缺失落预设内嵌 forweb → `patchSheetTemplate`(0 参考:清 TE `images.*` + 删 LoadImage;1~3 张:映射人像/服装/姿势三槽、末位补齐;画幅写回 latent w/h)→ 注入 `generateWithComfyUi`;官方命名预设与 custom 保持原逻辑(`workflowJson` 原样,0 参考走 `buildTextOnlyWorkflow` 变体) |
 | `src/routes/editor.tsx` | `/posestudio/editor` 入口路由,replace 导航到首页 |
 | `vite.studio.config.ts` | 构建配置:`base: '/posestudio/editor-files/'`(不改 vite.config.ts) |
 
@@ -86,12 +92,13 @@ pnpm exec tsc -b                                # 类型检查(可选)
 
 ## 五、本机模型说明(2026-12-30)
 
+- ComfyUI **0.50.0**(windows standalone,`--port 8083`,`--lowvram`)
 - 本机模型:`qwen_image_2.1_turbo_int8_convrot`(UNet)+ `qwen3vl_8b_int8_convrot`(CLIP)
   + `qwen_image_2.1_vae_bf16`(VAE);无 LoRA(仓库里的 `qwen2.1/动作编辑...` lora 本机不存在)
 - Qwen 2.1 latent 为 **64 通道 //16 下采样**(2509→Wan21 是 16 通道 //8),所以 2509 的
   `EmptySD3LatentImage`(16ch)接不上 2.1;text-only 时保留 2.1 编码器自己的 latent 输出
-- 0 参考图出图时用户在设置里需选 `qwen21_local_3img` 预设(浏览器 localStorage 旧配置
-  会带旧 workflowJson,需在设置里手动重选)
+- 预设重构(2026-12-31):`qwen21_local` 为默认且走桥接;localStorage 旧
+  `qwen21_local_3img/2img` 经 `configVersion` v4 自动迁移
 
 ## 六、修复记录:prompt_no_outputs(2026-12-31)
 
@@ -113,7 +120,7 @@ pnpm exec tsc -b                                # 类型检查(可选)
 | 路径 | 内容 |
 |---|---|
 | `files/` | 3 个新文件全文(characterSheetComfy.ts / editor.tsx / vite.studio.config.ts) |
-| `files-modified/` | 6 个被改原文件的**改动后全文**(patch 打不干净时的兜底) |
+| `files-modified/` | 7 个被改原文件的**改动后全文**(patch 打不干净时的兜底) |
 | `apply.ps1` | 一键应用:拷新文件 → git apply(失败落全量覆盖)→ 可选 `-Build` / `-CopyDist`;幂等 |
 | `APPLY.md` | AI/人工用打补丁说明书(步骤+验证清单) |
 

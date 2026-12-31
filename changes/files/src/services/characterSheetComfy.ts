@@ -275,39 +275,39 @@ export async function generateCharacterSheetComfy(
   const [width, height] = TEXT_ONLY_SIZES[aspectRatio] ?? TEXT_ONLY_SIZES['3:2']
 
   // 1. 桥接模板（forweb 契约）；设置里粘了自定义工作流时以自定义优先
-  // 闸门:仅显式选 custom(手贴 workflowJson)才让位;命名预设/默认配置都走桥接。
-  if (cp.workflowPreset !== 'custom') {
-    const template = await fetchComfySheetTemplate(baseUrl, apiKey).catch(() => null)
-    if (template) {
-      const patched = patchSheetTemplate(template, refs.length, width, height)
-      const last = refs[refs.length - 1]
-      const recipe: RecipeState = refs.length
-        ? {
-            portrait: uploadedReferences('character_sheet', refs[0], 0, 0, 0).portrait,
-            costume: uploadedReferences('character_sheet', refs[1] ?? last, 0, 0, 0).costume,
-            pose: uploadedReferences('character_sheet', refs[2] ?? last, 0, 0, 0).pose,
-          }
-        : { portrait: null, costume: null, pose: null }
-      const res = await generateWithComfyUi({
-        recipe,
-        prompt,
-        config: {
-          ...config,
-          comfyuiParams: {
-            ...cp,
-            workflowJson: JSON.stringify(patched.workflow),
-            promptNodeId: patched.promptNodeId,
-            portraitNodeId: patched.portraitNodeId,
-            costumeNodeId: patched.costumeNodeId,
-            poseNodeId: patched.poseNodeId,
-            stitchedNodeId: 'none',
-          },
+  // 1. 桥接模板(forweb 契约):仅 qwen21_local 预设走此路;
+  //    路由优先(读盘 workflows/forweb.json,改即生效),路由缺失落预设内嵌模板;
+  //    官方命名预设与 custom 均保持原逻辑(workflowJson 原样)。
+  if (cp.workflowPreset === 'qwen21_local') {
+    const template = (await fetchComfySheetTemplate(baseUrl, apiKey).catch(() => null)) ?? tpl.workflow
+    const patched = patchSheetTemplate(template, refs.length, width, height)
+    const last = refs[refs.length - 1]
+    const recipe: RecipeState = refs.length
+      ? {
+          portrait: uploadedReferences('character_sheet', refs[0], 0, 0, 0).portrait,
+          costume: uploadedReferences('character_sheet', refs[1] ?? last, 0, 0, 0).costume,
+          pose: uploadedReferences('character_sheet', refs[2] ?? last, 0, 0, 0).pose,
+        }
+      : { portrait: null, costume: null, pose: null }
+    const res = await generateWithComfyUi({
+      recipe,
+      prompt,
+      config: {
+        ...config,
+        comfyuiParams: {
+          ...cp,
+          workflowJson: JSON.stringify(patched.workflow),
+          promptNodeId: patched.promptNodeId,
+          portraitNodeId: patched.portraitNodeId,
+          costumeNodeId: patched.costumeNodeId,
+          poseNodeId: patched.poseNodeId,
+          stitchedNodeId: 'none',
         },
-        baseUrl,
-        apiKey,
-      })
-      return { imageUrl: res.imageUrl, modelUsed: res.modelUsed, providerUsed: 'comfyui' }
-    }
+      },
+      baseUrl,
+      apiKey,
+    })
+    return { imageUrl: res.imageUrl, modelUsed: res.modelUsed, providerUsed: 'comfyui' }
   }
 
   // 2/3. 自定义工作流或仓库预设（兜底路：0 参考图走 buildTextOnlyWorkflow 变体）
