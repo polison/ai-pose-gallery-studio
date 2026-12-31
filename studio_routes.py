@@ -1,0 +1,56 @@
+# -*- coding: utf-8 -*-
+"""
+POSE & CHARACTER Atlas 桥接路由。
+
+- GET /posestudio/editor          → dist/index.html(SPA 入口)
+- GET /posestudio/{...}            → dist/index.html(深链兜底,SPA 路由)
+- /posestudio/editor-files/*       → dist 静态资源(vite base 前缀)
+- /data /thumbs /img               → 原仓库图库数据与图片
+
+依赖:aiohttp 的 RouteTableDef.static(与 comfyui-h3-editor 的
+/h3take/editor-files 同一机制)。注册顺序即匹配顺序,
+editor-files 静态必须先于深链兜底注册。
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent / "ai-pose-gallery-zh"
+DIST = REPO / "dist"
+INDEX = DIST / "index.html"
+
+
+def register_studio_routes() -> None:
+    from server import PromptServer
+
+    routes = PromptServer.instance.routes
+
+    if not INDEX.is_file():
+        logger.warning(
+            "[posestudio] 未找到 %s,请先在 ai-pose-gallery-zh 执行:"
+            " pnpm exec vite build -c vite.studio.config.ts",
+            INDEX,
+        )
+        return
+
+    from aiohttp import web
+
+    async def editor(request):
+        return web.FileResponse(INDEX)
+
+    # 先注册静态资源,再注册深链兜底(aiohttp 按注册顺序匹配)
+    routes.static("/posestudio/editor-files/", DIST)
+    routes.static("/data/", REPO / "data")
+    routes.static("/thumbs/", REPO / "thumbs")
+    routes.static("/img/", REPO / "img")
+
+    routes.get("/posestudio/editor")(editor)
+    routes.get("/posestudio")(editor)
+    routes.get("/posestudio/{name:.*}")(editor)
+
+    logger.info("[posestudio] 已挂载 /posestudio/editor + /data /thumbs /img")

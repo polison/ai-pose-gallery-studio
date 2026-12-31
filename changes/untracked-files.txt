@@ -1,0 +1,3 @@
+src/routes/editor.tsx
+src/services/characterSheetComfy.ts
+vite.studio.config.ts
