@@ -275,7 +275,8 @@ export async function generateCharacterSheetComfy(
   const [width, height] = TEXT_ONLY_SIZES[aspectRatio] ?? TEXT_ONLY_SIZES['3:2']
 
   // 1. 桥接模板（forweb 契约）；设置里粘了自定义工作流时以自定义优先
-  if (!cp.workflowJson.trim()) {
+  // 闸门:仅显式选 custom(手贴 workflowJson)才让位;命名预设/默认配置都走桥接。
+  if (cp.workflowPreset !== 'custom') {
     const template = await fetchComfySheetTemplate(baseUrl, apiKey).catch(() => null)
     if (template) {
       const patched = patchSheetTemplate(template, refs.length, width, height)
