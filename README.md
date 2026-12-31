@@ -25,14 +25,14 @@ ComfyUI 桥接插件 + 前端补丁留底:把 `ai-pose-gallery-zh`(Pose & Charac
 - `GET /posestudio/template/charsheet`:每请求读盘 `workflows/forweb.json`(no-cache)
   → **改 json 即生效,免重构建前端**。
 - `workflows/forweb.json`:角色卡工作流真源(用户 `AI/工作流/forweb.json` 的 API 格式
-  导出,16 节点;保存 prefix `pose_studio/character_sheet`)。
+  导出,19 节点,含 LoadImage→ImageScaleToMaxDimension 缩放链;保存 prefix `pose_studio/character_sheet`)。
 
 ### 2.2 前端补丁侧(changes/ 自包含补丁包)
 
 | 路径 | 内容 |
 |---|---|
 | `changes/files/` | 3 个新文件全文:characterSheetComfy.ts / editor.tsx / vite.studio.config.ts |
-| `changes/files-modified/` | 7 个被改原文件的改动后全文(patch 打不干净时的兜底) |
+| `changes/files-modified/` | 8 个被改原文件的改动后全文(patch 打不干净时的兜底) |
 | `changes/*.patch` | 被改原文件的 git diff;重生成:`git -C ai-pose-gallery-zh diff > changes/2026-12-30-character-studio-comfyui.patch` |
 | `changes/apply.ps1` | 一键:拷新文件 → git apply(失败落全量覆盖)→ `-Build` / `-CopyDist` |
 
@@ -48,7 +48,7 @@ ComfyUI 桥接插件 + 前端补丁留底:把 `ai-pose-gallery-zh`(Pose & Charac
 | `custom` | 原逻辑:手贴 `workflowJson` |
 
 - 迁移:`configVersion` 3→4,旧 `qwen21_local_3img/2img` → `qwen21_local`。
-- `patchSheetTemplate`:0 参考 → 清 TE `images.*` + 删 LoadImage(纯文路);
+- `patchSheetTemplate`:0 参考 → 清 TE `images.*` + 删 LoadImage + 输出反向可达性剪枝(纯文路);
   1~3 参考 → 映射人像/服装/姿势三槽(末位补齐);画幅 → 写回 `EmptyLatentImage`
   (3:2→1536×1024 / 16:9→1664×928 / 4:3→1440×1088)。
 
@@ -73,7 +73,7 @@ changes/
   apply.ps1            一键应用 / 拖新文件 / 拉 dist
   2026-12-30-character-studio-comfyui.patch   被改原文件 git diff
   files/               3 个新前端文件全文
-  files-modified/      7 个被改原文件改动后全文(兜底)
+  files-modified/      8 个被改原文件改动后全文(兜底)
   untracked.txt        未跟踪文件清单
 ```
 
@@ -100,5 +100,13 @@ powershell -ExecutionPolicy Bypass -File apply.ps1 -Repo <仓库路径> -Build
 - **2026-12-31 闸门重构**:旧闸门 `!workflowJson.trim()` 被默认配置/命名预设预填的
   workflowJson  bypass → 改判预设;随后预设体系重构:官方命名走原逻辑、`qwen21_local`
   走桥接(路由优先+内嵌兜底)、custom 走原逻辑。
+
+- **2026-12-31 角色卡模式服装槽误报**:角色卡模式(角色卡+姿势)点生成报
+  「请先选择或上传:服装」→ `studio.tsx` 角色卡模式不列服装;`aiGenerator.ts`
+  服装槽整链摘除(断链→纯中转并入 doomed→迭代);`characterSheetComfy.ts` 0 参考
+  加输出反向可达性剪枝;内嵌 forweb 与盘上 19 节点版对齐。
+- **2026-12-31 合成台分辨率**:合成台 comfy 路径无画幅字段,尺寸由 latent 写死;
+  走设置→高级参数的 `parameterOverrides`(EmptyLatentImage width/height)覆盖,
+  提交前经 `applyWorkflowOverrides` 写回;override 按工作流指纹绑定,变更后需重设。
 
 上游更新后重打补丁:按 `changes/README.md` 第四节锚点清单对照重改。

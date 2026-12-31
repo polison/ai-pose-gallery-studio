@@ -227,6 +227,18 @@ function patchSheetTemplate(
       if (key.startsWith('images.')) delete wf[enc].inputs[key]
     }
     for (const id of slots) delete wf[id]
+    // 从保存/预览节点反向可达性剪枝:缩放中转等悬空节点随 LoadImage 一并清掉
+    const keep = new Set<string>()
+    const stack = Object.keys(wf).filter((id) => /^(Save|Preview)/i.test(wf[id]?.class_type ?? ''))
+    while (stack.length) {
+      const id = stack.pop()!
+      if (keep.has(id) || !wf[id]) continue
+      keep.add(id)
+      for (const link of Object.values(wf[id].inputs ?? {})) {
+        if (Array.isArray(link) && wf[String(link[0])]) stack.push(String(link[0]))
+      }
+    }
+    for (const id of Object.keys(wf)) if (!keep.has(id)) delete wf[id]
     return {
       workflow: wf,
       promptNodeId: enc,

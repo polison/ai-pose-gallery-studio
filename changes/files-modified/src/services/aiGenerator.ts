@@ -731,6 +731,45 @@ export async function generateWithComfyUi(params: {
 
   // 1. 按映射槽位上传参考图并注入节点
   const active = effectiveRecipe(recipe)
+
+  // 角色卡模式:角色卡自带全套服装拆解,服装槽没有输入;
+  // 模板 LoadImage 未绑空值时把服装槽整链摘除(编码器 images.* 输入 → 缩放链 → LoadImage),
+  // 否则下方 missingSlots 校验会报"请先选择或上传:服装"
+  const characterMode = Boolean(active.character) && !active.costume
+  let costumeNodeId = cp.costumeNodeId
+  if (characterMode && costumeNodeId && costumeNodeId !== 'none' && workflow[costumeNodeId]?.class_type === 'LoadImage') {
+    // 断链 → 连线被断光的纯中转节点(如缩放器)并入 doomed → 迭代至稳定 → 删除;
+    // 编码器因仍有其他连线不会误伤,最终只摘除服装槽链路
+    const doomed = new Set<string>([costumeNodeId])
+    const touched = new Set<string>()
+    const dropLinks = () => {
+      for (const [id, node] of Object.entries<any>(workflow)) {
+        for (const [key, link] of Object.entries(node?.inputs ?? {})) {
+          if (Array.isArray(link) && doomed.has(String(link[0]))) {
+            delete node.inputs[key]
+            touched.add(id)
+          }
+        }
+      }
+    }
+    dropLinks()
+    let changed = true
+    while (changed) {
+      changed = false
+      for (const id of [...touched]) {
+        if (doomed.has(id)) continue
+        const hasLinks = Object.values(workflow[id]?.inputs ?? {}).some((link) => Array.isArray(link))
+        if (!hasLinks) {
+          doomed.add(id)
+          dropLinks()
+          changed = true
+        }
+      }
+    }
+    for (const id of doomed) delete workflow[id]
+    costumeNodeId = 'none'
+  }
+
   const slotUploads: Array<{ nodeId: string; src: string | null; prefix: string; label: string }> = [
     {
       nodeId: cp.portraitNodeId,
@@ -743,7 +782,7 @@ export async function generateWithComfyUi(params: {
       label: active.character ? '角色卡' : '人像',
     },
     {
-      nodeId: cp.costumeNodeId,
+      nodeId: costumeNodeId,
       src: active.costume ? active.costume.预览图 || active.costume.原图 || active.costume.缩略图 : null,
       prefix: 'studio_costume',
       label: '服装',
