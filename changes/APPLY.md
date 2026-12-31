@@ -18,10 +18,11 @@ powershell -ExecutionPolicy Bypass -File apply.ps1 -Repo <仓库路径> -Build  
 
 ## AI 手动流程(apply.ps1 不适用时)
 
-1. **新文件**(3 个,直接按相对路径拷入仓库根):
+1. **新文件**(4 个,直接按相对路径拷入仓库根):
    - `files/src/services/characterSheetComfy.ts` → `src/services/`
    - `files/src/routes/editor.tsx` → `src/routes/`
    - `files/vite.studio.config.ts` → 仓库根
+   - `files/src/lib/random-uuid.ts` → `src/lib/`(crypto.randomUUID 局域网 polyfill,2026-12-31 新增)
 2. **原文件 6 处改动**:
    - 首选:仓库根执行 `git apply <changes>/2026-12-30-character-studio-comfyui.patch`
    - 锚点失配(上游漂移)或无 git:用 `files-modified/` 下对应文件**整文件覆盖**
@@ -31,6 +32,13 @@ powershell -ExecutionPolicy Bypass -File apply.ps1 -Repo <仓库路径> -Build  
 4. 构建:`pnpm install`(仅依赖变化时)→ `pnpm exec vite build -c vite.studio.config.ts`
 5. 插件本体(`__init__.py` + `studio_routes.py`)随本目录整体放在 `custom_nodes/` 下,
    **重启 ComfyUI** 注册 `/posestudio/editor` 路由
+
+## patch 增量(2026-12-31)
+
+`2026-12-30-character-studio-comfyui.patch` 快照之后新增一处改动:
+`src/main.tsx` 首行加 `import './lib/random-uuid'`(修复局域网 http 访问时
+`crypto.randomUUID is not a function`)。打 patch 不会带上它——打完手工补这行,
+或直接用 `files-modified/src/main.tsx` 整覆盖。新文件 `random-uuid.ts` 走步骤 1 无条件拷入。
 
 ## 验证清单
 

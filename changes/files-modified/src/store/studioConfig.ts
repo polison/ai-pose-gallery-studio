@@ -100,7 +100,8 @@ function migrateComfy(
     })
   }
   // v3 → v4:旧 qwen21_local_3img/2img 合并为 qwen21_local(forweb 桥接契约)
-  if (params.workflowPreset === 'qwen21_local_3img' || params.workflowPreset === 'qwen21_local_2img') {
+  const legacyPreset = params.workflowPreset as string // 旧值已移出联合类型,迁移期按 string 比较
+  if (legacyPreset === 'qwen21_local_3img' || legacyPreset === 'qwen21_local_2img') {
     Object.assign(nextParams, {
       workflowPreset: 'qwen21_local',
       workflowJson: JSON.stringify(COMFYUI_WORKFLOW_TEMPLATES['qwen21_local'].workflow, null, 2),

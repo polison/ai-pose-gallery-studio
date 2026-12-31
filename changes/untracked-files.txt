@@ -1,3 +1,4 @@
 src/routes/editor.tsx
 src/services/characterSheetComfy.ts
 vite.studio.config.ts
+src/lib/random-uuid.ts
